@@ -125,7 +125,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aiProvider: 'auto',
   groqApiKey: process.env.GROQ_API_KEY ?? '',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-  groqModel: 'llama-3.3-70b-versatile',
+  groqModel: 'openai/gpt-oss-120b',
   geminiModel: 'gemini-2.5-flash',
   framingMode: 'center_crop',
   captionPreset: 'hormozi',

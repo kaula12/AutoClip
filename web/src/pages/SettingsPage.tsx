@@ -230,7 +230,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
             >
               <option value="auto">Auto (Gemini → Groq fallback)</option>
-              <option value="groq">Groq (Llama 3.3 70B + Whisper)</option>
+              <option value="groq">Groq (GPT-OSS 120B + Whisper)</option>
               <option value="gemini">Google Gemini (2.5 Flash)</option>
             </select>
           </div>

@@ -201,7 +201,7 @@ async function callGroqChat(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: model || 'llama-3.3-70b-versatile',
+      model: model || 'openai/gpt-oss-120b',
       temperature: 0.4,
       response_format: { type: 'json_object' },
       messages: [
@@ -566,7 +566,7 @@ export async function testAiProvider(
       const out = await callGroqChat(
         'Reply with JSON: {"status":"ok"}',
         apiKey.trim(),
-        model || 'llama-3.3-70b-versatile'
+        model || 'openai/gpt-oss-120b'
       );
       return { ok: true, message: `Groq connected successfully (${out.slice(0, 60)})` };
     } else {
