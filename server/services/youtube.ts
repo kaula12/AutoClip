@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { google } from 'googleapis';
 import {
   getSettings,
   getTodayQuota,
@@ -11,18 +10,29 @@ import {
 } from '../db.js';
 import type { ClipRecord, PrivacyStatus } from '../types.js';
 
+let cachedGoogle: typeof import('googleapis').google | null = null;
+
+async function getGoogle() {
+  if (!cachedGoogle) {
+    const mod = await import('googleapis');
+    cachedGoogle = mod.google;
+  }
+  return cachedGoogle;
+}
+
 const SCOPES = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',
 ];
 
-function createOAuth2Client() {
+async function createOAuth2Client() {
   const settings = getSettings();
   if (!settings.youtubeClientId.trim() || !settings.youtubeClientSecret.trim()) {
     throw new Error(
       'YouTube OAuth Client ID and Client Secret are required. Add them in Settings first.'
     );
   }
+  const google = await getGoogle();
   return new google.auth.OAuth2(
     settings.youtubeClientId.trim(),
     settings.youtubeClientSecret.trim(),
@@ -30,8 +40,8 @@ function createOAuth2Client() {
   );
 }
 
-export function getYouTubeAuthUrl(): string {
-  const oauth2Client = createOAuth2Client();
+export async function getYouTubeAuthUrl(): Promise<string> {
+  const oauth2Client = await createOAuth2Client();
   return oauth2Client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
@@ -43,10 +53,11 @@ export async function handleYouTubeOAuthCallback(code: string): Promise<{
   channelId: string;
   channelTitle: string;
 }> {
-  const oauth2Client = createOAuth2Client();
+  const oauth2Client = await createOAuth2Client();
   const { tokens } = await oauth2Client.getToken(code);
   oauth2Client.setCredentials(tokens);
 
+  const google = await getGoogle();
   const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
   const channelRes = await youtube.channels.list({
     part: ['snippet'],
@@ -100,7 +111,7 @@ export async function uploadClipToYouTubeShorts(
     throw new Error(`Rendered clip file not found on disk: ${clip.filePath}`);
   }
 
-  const oauth2Client = createOAuth2Client();
+  const oauth2Client = await createOAuth2Client();
   oauth2Client.setCredentials({
     access_token: account.accessToken,
     refresh_token: account.refreshToken,
@@ -123,6 +134,7 @@ export async function uploadClipToYouTubeShorts(
   updateClip(clip.id, { status: 'uploading', errorMessage: null });
 
   try {
+    const google = await getGoogle();
     const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
     let tags: string[] = [];
     try {

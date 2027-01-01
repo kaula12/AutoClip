@@ -373,9 +373,9 @@ app.post('/api/settings/test-ai', async (req, res) => {
 });
 
 // --- YouTube OAuth 2.0 ---
-app.get('/api/youtube/auth-url', (_req, res) => {
+app.get('/api/youtube/auth-url', async (_req, res) => {
   try {
-    const url = getYouTubeAuthUrl();
+    const url = await getYouTubeAuthUrl();
     res.json({ url });
   } catch (err) {
     res.status(400).json({
