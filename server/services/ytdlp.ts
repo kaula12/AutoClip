@@ -185,28 +185,143 @@ export interface DownloadResult {
   subtitlePath: string | null;
 }
 
-export async function downloadVideoAndSubtitles(
+export async function downloadAudioOnly(
   url: string,
   outputDir: string,
   videoId: string,
   onProgress?: (pct: number) => void
+): Promise<string> {
+  const bin = await ensureYtdlp();
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  const outTemplate = path.join(outputDir, `${videoId}_audio.%(ext)s`);
+  const handleProgressLine = (line: string) => {
+    const m = line.match(/(\d+(?:\.\d+)?)%/);
+    if (m && onProgress) {
+      onProgress(Math.min(100, Math.round(Number(m[1]))));
+    }
+  };
+
+  const res = await runProcess(
+    bin,
+    [
+      '--no-playlist',
+      '--no-warnings',
+      '--newline',
+      '-N',
+      '8',
+      '--retries',
+      '3',
+      '--fragment-retries',
+      '3',
+      '-f',
+      'ba[ext=m4a]/ba/bestaudio',
+      '-o',
+      outTemplate,
+      url,
+    ],
+    {
+      onStdoutLine: handleProgressLine,
+      onStderrLine: handleProgressLine,
+    }
+  );
+
+  const files = fs.readdirSync(outputDir);
+  const audioFile = files.find(
+    (f) => f.startsWith(`${videoId}_audio.`) && !f.endsWith('.part')
+  );
+  if (res.code !== 0 || !audioFile) {
+    const cleanErr = res.stderr
+      .split(/\r?\n/)
+      .filter((l) => !/Deprecated Feature:/i.test(l))
+      .join('\n')
+      .trim();
+    throw new Error(
+      `yt-dlp audio download failed: ${cleanErr.slice(-500) || res.stdout.slice(-300)}`
+    );
+  }
+
+  return path.join(outputDir, audioFile);
+}
+
+/**
+ * Downloads ONLY a short time slice [padStart, padEnd] of a YouTube video (720p MP4)
+ * using yt-dlp --download-sections. Turns a 1.5 GB hour-long download into a ~5 MB clip!
+ */
+export async function downloadVideoSection(
+  url: string,
+  startSec: number,
+  endSec: number,
+  outputDir: string,
+  slug: string
+): Promise<{ videoPath: string; actualStartOffset: number }> {
+  const bin = await ensureYtdlp();
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  const padStart = Math.max(0, Math.floor(startSec - 2));
+  const padEnd = Math.ceil(endSec + 2);
+  const outTemplate = path.join(outputDir, `${slug}.%(ext)s`);
+
+  const res = await runProcess(bin, [
+    '--no-playlist',
+    '--no-warnings',
+    '-N',
+    '8',
+    '--retries',
+    '2',
+    '--download-sections',
+    `*${padStart}-${padEnd}`,
+    '--force-keyframes-at-cuts',
+    '-f',
+    'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b',
+    '--merge-output-format',
+    'mp4',
+    '-o',
+    outTemplate,
+    url,
+  ]);
+
+  const files = fs.readdirSync(outputDir);
+  const videoFile = files.find(
+    (f) => f.startsWith(`${slug}.`) && /\.(mp4|mkv|webm)$/i.test(f) && !f.endsWith('.part')
+  );
+
+  if (res.code !== 0 || !videoFile) {
+    throw new Error(`Section download failed: ${res.stderr.slice(-400)}`);
+  }
+
+  return {
+    videoPath: path.join(outputDir, videoFile),
+    actualStartOffset: startSec - padStart,
+  };
+}
+
+export async function downloadVideoAndSubtitles(
+  url: string,
+  outputDir: string,
+  videoId: string,
+  onProgress?: (pct: number) => void,
+  options?: { skipSubtitles?: boolean; maxHeight?: number }
 ): Promise<DownloadResult> {
   const bin = await ensureYtdlp();
   fs.mkdirSync(outputDir, { recursive: true });
 
+  const maxH = options?.maxHeight ?? 720;
   const outTemplate = path.join(outputDir, `${videoId}.%(ext)s`);
 
-  // Step 1: Download video + audio cleanly without subtitle flags so YouTube HTTP 429 on captions never aborts download
+  // Step 1: Fast concurrent download (-N 8) capped at 720p (2.5-4x smaller & faster than 1080p)
   const videoArgs = [
     '--no-playlist',
     '--no-warnings',
     '--newline',
+    '-N',
+    '8',
     '--retries',
     '3',
     '--fragment-retries',
     '3',
     '-f',
-    'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b',
+    `bv*[height<=${maxH}][ext=mp4]+ba[ext=m4a]/b[height<=${maxH}][ext=mp4]/bv*[height<=${maxH}]+ba/b`,
     '--merge-output-format',
     'mp4',
     '-o',
@@ -242,25 +357,27 @@ export async function downloadVideoAndSubtitles(
     );
   }
 
-  // Step 2: Best-effort subtitle download (ignored if YouTube returns HTTP 429; ClipsAI/Groq Whisper still transcribes audio)
-  try {
-    await runProcess(bin, [
-      '--no-playlist',
-      '--no-warnings',
-      '--skip-download',
-      '--ignore-errors',
-      '--write-auto-subs',
-      '--write-subs',
-      '--sub-lang',
-      'en',
-      '--sub-format',
-      'json3',
-      '-o',
-      outTemplate,
-      url,
-    ]);
-  } catch {
-    // Optional fallback only — ignore subtitle rate limits
+  // Step 2: Best-effort subtitle download only when needed
+  if (!options?.skipSubtitles) {
+    try {
+      await runProcess(bin, [
+        '--no-playlist',
+        '--no-warnings',
+        '--skip-download',
+        '--ignore-errors',
+        '--write-auto-subs',
+        '--write-subs',
+        '--sub-lang',
+        'en',
+        '--sub-format',
+        'json3',
+        '-o',
+        outTemplate,
+        url,
+      ]);
+    } catch {
+      // Optional fallback only
+    }
   }
 
   const files = fs.readdirSync(outputDir);

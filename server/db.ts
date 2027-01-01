@@ -118,7 +118,7 @@ db.exec(`
 `);
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  clippingEngine: 'hybrid',
+  clippingEngine: 'cloud_ai',
   clipsaiWhisperModel: 'base',
   huggingfaceToken: process.env.HUGGINGFACE_TOKEN ?? '',
   pythonExecutable: process.env.PYTHON_EXECUTABLE ?? '',

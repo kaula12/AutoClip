@@ -195,9 +195,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               }
               className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
             >
-              <option value="hybrid">Hybrid (ClipsAI Clips + Groq/Gemini Viral SEO)</option>
-              <option value="clipsai">ClipsAI Local Only (100% Offline WhisperX)</option>
-              <option value="cloud_ai">Cloud Free AI Only (Fastest on CPU)</option>
+              <option value="cloud_ai">Turbo Cloud AI (Fastest — Audio-First + Clip Slices)</option>
+              <option value="hybrid">Hybrid (ClipsAI Local + Groq/Gemini Viral SEO — Slower CPU)</option>
+              <option value="clipsai">ClipsAI Local Only (100% Offline WhisperX — Slowest CPU)</option>
             </select>
           </div>
           <div>
