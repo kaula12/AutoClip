@@ -13,7 +13,11 @@ let resolvedBinary: string | null = null;
 function runProcess(
   cmd: string,
   args: string[],
-  options?: { cwd?: string; onStderrLine?: (line: string) => void }
+  options?: {
+    cwd?: string;
+    onStdoutLine?: (line: string) => void;
+    onStderrLine?: (line: string) => void;
+  }
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
@@ -22,9 +26,19 @@ function runProcess(
     });
     let stdout = '';
     let stderr = '';
+    let outBuf = '';
 
     child.stdout.on('data', (d) => {
-      stdout += d.toString();
+      const chunk = d.toString();
+      stdout += chunk;
+      if (options?.onStdoutLine) {
+        outBuf += chunk;
+        const lines = outBuf.split(/\r?\n/);
+        outBuf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.trim()) options.onStdoutLine(line.trim());
+        }
+      }
     });
 
     let errBuf = '';
@@ -43,6 +57,9 @@ function runProcess(
 
     child.on('error', (err) => reject(err));
     child.on('close', (code) => {
+      if (outBuf.trim() && options?.onStdoutLine) {
+        options.onStdoutLine(outBuf.trim());
+      }
       if (errBuf.trim() && options?.onStderrLine) {
         options.onStderrLine(errBuf.trim());
       }
@@ -68,14 +85,7 @@ export async function getYtdlpStatus(): Promise<{
   path: string | null;
   version: string | null;
 }> {
-  const pyYtdlp = resolvePythonYtdlpExecutable();
-  if (pyYtdlp) {
-    const version = await testBinary(pyYtdlp);
-    if (version) {
-      resolvedBinary = pyYtdlp;
-      return { available: true, path: pyYtdlp, version };
-    }
-  }
+  // Prefer standalone yt-dlp binary (bundles modern Python, no Py 3.10 deprecation warning)
   if (fs.existsSync(LOCAL_YTDLP_PATH)) {
     const version = await testBinary(LOCAL_YTDLP_PATH);
     if (version) {
@@ -87,6 +97,14 @@ export async function getYtdlpStatus(): Promise<{
   if (globalVersion) {
     resolvedBinary = 'yt-dlp';
     return { available: true, path: 'yt-dlp', version: globalVersion };
+  }
+  const pyYtdlp = resolvePythonYtdlpExecutable();
+  if (pyYtdlp) {
+    const version = await testBinary(pyYtdlp);
+    if (version) {
+      resolvedBinary = pyYtdlp;
+      return { available: true, path: pyYtdlp, version };
+    }
   }
   return { available: false, path: null, version: null };
 }
@@ -177,46 +195,75 @@ export async function downloadVideoAndSubtitles(
   fs.mkdirSync(outputDir, { recursive: true });
 
   const outTemplate = path.join(outputDir, `${videoId}.%(ext)s`);
-  const args = [
+
+  // Step 1: Download video + audio cleanly without subtitle flags so YouTube HTTP 429 on captions never aborts download
+  const videoArgs = [
     '--no-playlist',
     '--no-warnings',
     '--newline',
+    '--retries',
+    '3',
+    '--fragment-retries',
+    '3',
     '-f',
     'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b',
     '--merge-output-format',
     'mp4',
-    '--write-auto-subs',
-    '--write-subs',
-    '--sub-lang',
-    'en.*,en',
-    '--sub-format',
-    'json3',
     '-o',
     outTemplate,
     url,
   ];
 
-  const res = await runProcess(bin, args, {
-    onStderrLine: (line) => {
-      const m = line.match(/(\d+(?:\.\d+)?)%/);
-      if (m && onProgress) {
-        onProgress(Math.min(100, Math.round(Number(m[1]))));
-      }
-    },
+  const handleProgressLine = (line: string) => {
+    const m = line.match(/(\d+(?:\.\d+)?)%/);
+    if (m && onProgress) {
+      onProgress(Math.min(100, Math.round(Number(m[1]))));
+    }
+  };
+
+  const res = await runProcess(bin, videoArgs, {
+    onStdoutLine: handleProgressLine,
+    onStderrLine: handleProgressLine,
   });
 
-  if (res.code !== 0) {
-    throw new Error(`yt-dlp download failed: ${res.stderr.slice(-600) || res.stdout.slice(-400)}`);
+  const filesAfterVideo = fs.readdirSync(outputDir);
+  const videoFile = filesAfterVideo.find(
+    (f) => f.startsWith(`${videoId}.`) && /\.(mp4|mkv|webm)$/i.test(f)
+  );
+
+  if (res.code !== 0 || !videoFile) {
+    const cleanErr = res.stderr
+      .split(/\r?\n/)
+      .filter((l) => !/Deprecated Feature:/i.test(l))
+      .join('\n')
+      .trim();
+    throw new Error(
+      `yt-dlp download failed: ${cleanErr.slice(-600) || res.stdout.slice(-400)}`
+    );
+  }
+
+  // Step 2: Best-effort subtitle download (ignored if YouTube returns HTTP 429; ClipsAI/Groq Whisper still transcribes audio)
+  try {
+    await runProcess(bin, [
+      '--no-playlist',
+      '--no-warnings',
+      '--skip-download',
+      '--ignore-errors',
+      '--write-auto-subs',
+      '--write-subs',
+      '--sub-lang',
+      'en',
+      '--sub-format',
+      'json3',
+      '-o',
+      outTemplate,
+      url,
+    ]);
+  } catch {
+    // Optional fallback only — ignore subtitle rate limits
   }
 
   const files = fs.readdirSync(outputDir);
-  const videoFile = files.find(
-    (f) => f.startsWith(`${videoId}.`) && /\.(mp4|mkv|webm)$/i.test(f)
-  );
-  if (!videoFile) {
-    throw new Error(`Downloaded video file not found in ${outputDir}`);
-  }
-
   const subFile = files.find(
     (f) => f.startsWith(`${videoId}.`) && f.endsWith('.json3')
   );
