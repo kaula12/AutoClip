@@ -9,6 +9,9 @@ dist/
 # Local runtime data, database, downloads, rendered clips & auto-downloaded binaries
 data/
 bin/
+python/.venv/
+python/__pycache__/
+*.pyc
 *.db
 *.sqlite
 *.mp4

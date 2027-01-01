@@ -223,3 +223,122 @@ export async function renderVerticalShort(opts: RenderShortOptions): Promise<voi
     opts.workDir
   );
 }
+
+/**
+ * Extracts a clean frame-accurate subclip so ClipsAI active-speaker resize only
+ * runs on the 20-58s clip instead of the full hour-long source video.
+ */
+export async function cutRawClip(
+  sourceVideoPath: string,
+  startSec: number,
+  endSec: number,
+  outputPath: string
+): Promise<string> {
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const duration = Math.max(5, Math.min(59.5, endSec - startSec));
+  const res = await runCmd('ffmpeg', [
+    '-y',
+    '-ss',
+    startSec.toFixed(3),
+    '-i',
+    sourceVideoPath,
+    '-t',
+    duration.toFixed(3),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '19',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    outputPath,
+  ]);
+  if (res.code !== 0) {
+    throw new Error(`FFmpeg cutRawClip failed: ${res.stderr.slice(-500)}`);
+  }
+  return outputPath;
+}
+
+/**
+ * Scales an already-vertical ClipsAI active-speaker video to exact 1080x1920,
+ * burns in word-by-word ASS captions, and extracts a vertical thumbnail.
+ */
+export async function finalizeVerticalShortWithCaptions(opts: {
+  verticalVideoPath: string;
+  assContent: string | null;
+  outputVideoPath: string;
+  outputThumbnailPath: string;
+  workDir: string;
+}): Promise<void> {
+  fs.mkdirSync(opts.workDir, { recursive: true });
+  fs.mkdirSync(path.dirname(opts.outputVideoPath), { recursive: true });
+
+  const assFilename = 'captions.ass';
+  const hasCaptions = Boolean(opts.assContent && opts.assContent.trim().length > 0);
+  if (hasCaptions && opts.assContent) {
+    fs.writeFileSync(path.join(opts.workDir, assFilename), opts.assContent, 'utf-8');
+  }
+
+  const vf = hasCaptions
+    ? `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,ass=${assFilename}`
+    : 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1';
+
+  const res = await runCmd(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      opts.verticalVideoPath,
+      '-vf',
+      vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-crf',
+      '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-r',
+      '30',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ac',
+      '2',
+      '-movflags',
+      '+faststart',
+      opts.outputVideoPath,
+    ],
+    opts.workDir
+  );
+
+  if (res.code !== 0) {
+    throw new Error(`FFmpeg finalizeVerticalShort failed: ${res.stderr.slice(-600)}`);
+  }
+
+  const duration = await getMediaDuration(opts.outputVideoPath);
+  const thumbTime = Math.min(Math.max(0.5, duration * 0.2), Math.max(0.5, duration - 0.5));
+  await runCmd(
+    'ffmpeg',
+    [
+      '-y',
+      '-ss',
+      thumbTime.toFixed(2),
+      '-i',
+      opts.outputVideoPath,
+      '-vframes',
+      '1',
+      '-q:v',
+      '3',
+      opts.outputThumbnailPath,
+    ],
+    opts.workDir
+  );
+}

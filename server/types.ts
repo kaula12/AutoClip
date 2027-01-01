@@ -1,5 +1,6 @@
 export type AIProvider = 'groq' | 'gemini' | 'auto';
-export type FramingMode = 'center_crop' | 'blurred_bg';
+export type ClippingEngine = 'hybrid' | 'clipsai' | 'cloud_ai';
+export type FramingMode = 'center_crop' | 'blurred_bg' | 'clipsai_active_speaker';
 export type CaptionPreset = 'hormozi' | 'neon_mint' | 'clean_white' | 'off';
 export type PrivacyStatus = 'private' | 'unlisted' | 'public';
 
@@ -38,6 +39,10 @@ export interface ClipCandidate {
 }
 
 export interface AppSettings {
+  clippingEngine: ClippingEngine;
+  clipsaiWhisperModel: string;
+  huggingfaceToken: string;
+  pythonExecutable: string;
   aiProvider: AIProvider;
   groqApiKey: string;
   geminiApiKey: string;

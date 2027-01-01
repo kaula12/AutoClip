@@ -146,7 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, status
         </div>
 
         {/* Toolchain Pills */}
-        <div className="flex items-center gap-2 pt-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
           <span
             className={`px-2 py-0.5 rounded-md border ${
               status?.ffmpeg.available
@@ -164,6 +164,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, status
             }`}
           >
             yt-dlp {status?.ytdlp.available ? 'OK' : 'Setup'}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-md border ${
+              status?.clipsai?.available
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+            }`}
+            title={
+              status?.clipsai?.available
+                ? `ClipsAI ${status.clipsai.clipsaiVersion ?? ''} (Python ${status.clipsai.pythonVersion ?? ''}, ${status.clipsai.deviceName})`
+                : 'ClipsAI Python worker not installed'
+            }
+          >
+            ClipsAI {status?.clipsai?.available ? 'OK' : 'Off'}
           </span>
         </div>
       </div>

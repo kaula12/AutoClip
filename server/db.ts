@@ -118,6 +118,10 @@ db.exec(`
 `);
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  clippingEngine: 'hybrid',
+  clipsaiWhisperModel: 'base',
+  huggingfaceToken: process.env.HUGGINGFACE_TOKEN ?? '',
+  pythonExecutable: process.env.PYTHON_EXECUTABLE ?? '',
   aiProvider: 'auto',
   groqApiKey: process.env.GROQ_API_KEY ?? '',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',

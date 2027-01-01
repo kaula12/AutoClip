@@ -11,11 +11,22 @@ import {
   updateJob,
 } from '../db.js';
 import { CLIPS_DIR, DOWNLOADS_DIR, TEMP_DIR } from '../paths.js';
-import type { JobRecord, WordTimestamp } from '../types.js';
-import { selectViralClips, transcribeWithGroq } from './ai.js';
+import type { ClipCandidate, JobRecord, WordTimestamp } from '../types.js';
+import {
+  enrichClipsAiSegments,
+  selectViralClips,
+  transcribeWithGroq,
+} from './ai.js';
 import { generateWordByWordAss } from './captions.js';
 import {
+  getClipsAiStatus,
+  runClipsAiFindClips,
+  runClipsAiResize,
+} from './clipsai.js';
+import {
+  cutRawClip,
   extractAudioForTranscription,
+  finalizeVerticalShortWithCaptions,
   getMediaDuration,
   renderVerticalShort,
 } from './ffmpeg.js';
@@ -59,7 +70,6 @@ function computeNextScheduleSlot(intervalHours: number, offsetIndex: number): st
     }
   }
   const gapMs = Math.max(1, intervalHours) * 60 * 60 * 1000;
-  // First auto-scheduled clip goes out in 10 minutes if queue is empty, then spaced by intervalHours
   const baseMs =
     scheduledClips.length === 0 && offsetIndex === 0
       ? Date.now() + 10 * 60 * 1000
@@ -81,7 +91,7 @@ async function runSingleJob(job: JobRecord): Promise<void> {
     updateJob(job.id, {
       status: 'downloading',
       progress: 5,
-      stageMessage: 'Fetching YouTube video metadata...',
+      stageMessage: 'Fetching YouTube video metadata via yt-dlp...',
     });
     logActivity('info', 'pipeline', `Starting job #${job.id} for ${job.youtubeUrl}`);
 
@@ -93,7 +103,7 @@ async function runSingleJob(job: JobRecord): Promise<void> {
       durationSec: meta.duration,
       thumbnailUrl: meta.thumbnail ?? undefined,
       progress: 12,
-      stageMessage: `Downloading "${meta.title}"...`,
+      stageMessage: `Downloading "${meta.title}" via yt-dlp...`,
     });
 
     markVideoSeen(meta.id, job.channelRecordId, meta.title);
@@ -104,7 +114,7 @@ async function runSingleJob(job: JobRecord): Promise<void> {
       downloadDir,
       meta.id,
       (pct) => {
-        const mapped = 12 + Math.round(pct * 0.23); // 12 -> 35
+        const mapped = 12 + Math.round(pct * 0.23);
         updateJob(job.id, {
           progress: mapped,
           stageMessage: `Downloading video (${pct}%)...`,
@@ -115,65 +125,128 @@ async function runSingleJob(job: JobRecord): Promise<void> {
     const actualDuration =
       meta.duration > 0 ? meta.duration : await getMediaDuration(downloaded.videoPath);
 
-    // --- Stage 2: Word-Level Transcription ---
-    updateJob(job.id, {
-      status: 'transcribing',
-      progress: 38,
-      stageMessage: 'Generating word-level timestamps...',
-    });
+    // Check ClipsAI engine availability
+    const clipsAiStatus = await getClipsAiStatus(settings.pythonExecutable);
+    const wantsClipsAi =
+      settings.clippingEngine === 'clipsai' || settings.clippingEngine === 'hybrid';
 
     let words: WordTimestamp[] = [];
-    if (settings.groqApiKey.trim()) {
+    let candidates: ClipCandidate[] = [];
+    let providerUsed = 'local-fallback';
+
+    // --- Stage 2 & 3: Transcription + Clip Selection ---
+    if (wantsClipsAi && clipsAiStatus.available) {
       try {
         updateJob(job.id, {
-          progress: 42,
-          stageMessage: 'Extracting audio & transcribing with Groq Whisper...',
+          status: 'transcribing',
+          progress: 40,
+          stageMessage: `Running ClipsAI WhisperX (${settings.clipsaiWhisperModel}) & ClipFinder...`,
         });
-        const audioPath = path.join(jobWorkDir, 'audio.mp3');
-        await extractAudioForTranscription(downloaded.videoPath, audioPath);
-        words = await transcribeWithGroq(audioPath, jobWorkDir, settings.groqApiKey.trim());
+
+        const clipsAiResult = await runClipsAiFindClips({
+          videoPath: downloaded.videoPath,
+          minDuration: settings.minClipSeconds,
+          maxDuration: Math.min(58, settings.maxClipSeconds),
+          whisperModel: settings.clipsaiWhisperModel,
+          pythonOverride: settings.pythonExecutable,
+        });
+
+        words = clipsAiResult.words;
         logActivity(
           'info',
-          'ai',
-          `Transcribed ${words.length} words via Groq Whisper for job #${job.id}`
+          'clipsai',
+          `ClipsAI transcribed ${words.length} words and found ${clipsAiResult.clips.length} topic clip(s) on ${clipsAiResult.device}`
         );
-      } catch (whisperErr) {
+
+        if (clipsAiResult.clips.length > 0) {
+          updateJob(job.id, {
+            status: 'analyzing',
+            progress: 58,
+            stageMessage:
+              settings.clippingEngine === 'hybrid'
+                ? 'Ranking ClipsAI segments & generating viral Shorts SEO...'
+                : 'Finalizing ClipsAI segments...',
+          });
+
+          const enriched = await enrichClipsAiSegments(
+            clipsAiResult.clips,
+            { title: meta.title, channel: meta.channel, duration: actualDuration },
+            settings,
+            desiredClips
+          );
+          candidates = enriched.clips;
+          providerUsed = enriched.providerUsed;
+        }
+      } catch (clipsAiErr) {
         logActivity(
           'warn',
-          'ai',
-          `Groq Whisper failed (${whisperErr instanceof Error ? whisperErr.message : String(whisperErr)}), falling back to YouTube subtitles.`
+          'clipsai',
+          `ClipsAI engine failed (${clipsAiErr instanceof Error ? clipsAiErr.message : String(clipsAiErr)}), falling back to Cloud AI / captions.`
         );
       }
     }
 
-    if (words.length === 0 && downloaded.subtitlePath) {
-      words = parseJson3Subtitles(downloaded.subtitlePath);
-      if (words.length > 0) {
-        logActivity(
-          'info',
-          'pipeline',
-          `Loaded ${words.length} word timestamps from YouTube captions`
-        );
+    // Fallback or explicit Cloud AI path
+    if (candidates.length === 0) {
+      updateJob(job.id, {
+        status: 'transcribing',
+        progress: 42,
+        stageMessage: 'Generating word-level timestamps...',
+      });
+
+      if (words.length === 0 && settings.groqApiKey.trim()) {
+        try {
+          updateJob(job.id, {
+            progress: 45,
+            stageMessage: 'Extracting audio & transcribing with Groq Whisper...',
+          });
+          const audioPath = path.join(jobWorkDir, 'audio.mp3');
+          await extractAudioForTranscription(downloaded.videoPath, audioPath);
+          words = await transcribeWithGroq(audioPath, jobWorkDir, settings.groqApiKey.trim());
+          logActivity(
+            'info',
+            'ai',
+            `Transcribed ${words.length} words via Groq Whisper for job #${job.id}`
+          );
+        } catch (whisperErr) {
+          logActivity(
+            'warn',
+            'ai',
+            `Groq Whisper failed (${whisperErr instanceof Error ? whisperErr.message : String(whisperErr)}), falling back to YouTube subtitles.`
+          );
+        }
       }
+
+      if (words.length === 0 && downloaded.subtitlePath) {
+        words = parseJson3Subtitles(downloaded.subtitlePath);
+        if (words.length > 0) {
+          logActivity(
+            'info',
+            'pipeline',
+            `Loaded ${words.length} word timestamps from YouTube captions`
+          );
+        }
+      }
+
+      updateJob(job.id, {
+        status: 'analyzing',
+        progress: 58,
+        stageMessage: 'Analyzing transcript for viral Shorts hooks...',
+      });
+
+      const selected = await selectViralClips(
+        words,
+        {
+          title: meta.title,
+          channel: meta.channel,
+          duration: actualDuration,
+        },
+        settings,
+        desiredClips
+      );
+      candidates = selected.clips;
+      providerUsed = selected.providerUsed;
     }
-
-    // --- Stage 3: AI Viral Moment Detection ---
-    updateJob(job.id, {
-      status: 'analyzing',
-      progress: 58,
-      stageMessage: 'Analyzing transcript for viral Shorts hooks...',
-    });
-
-    const { clips: candidates, providerUsed } = await selectViralClips(
-      words,
-      {
-        title: meta.title,
-        channel: meta.channel,
-        duration: actualDuration,
-      },
-      settings,
-      desiredClips
-    );
 
     logActivity(
       'info',
@@ -181,7 +254,7 @@ async function runSingleJob(job: JobRecord): Promise<void> {
       `Selected ${candidates.length} viral clip(s) via ${providerUsed} for "${meta.title}"`
     );
 
-    // --- Stage 4: FFmpeg 9:16 Vertical Rendering + Word-by-Word Burned Captions ---
+    // --- Stage 4: 9:16 Vertical Rendering (ClipsAI Active-Speaker or FFmpeg) + Word-by-Word Captions ---
     updateJob(job.id, {
       status: 'rendering',
       progress: 68,
@@ -200,10 +273,11 @@ async function runSingleJob(job: JobRecord): Promise<void> {
       const outputThumbPath = path.join(CLIPS_DIR, thumbFileName);
       const clipWorkDir = path.join(jobWorkDir, `clip_${i + 1}`);
 
-      const stepProgress = 68 + Math.round(((i + 0.2) / Math.max(1, candidates.length)) * 30);
+      const stepProgress =
+        68 + Math.round(((i + 0.2) / Math.max(1, candidates.length)) * 30);
       updateJob(job.id, {
         progress: stepProgress,
-        stageMessage: `Rendering Short ${i + 1}/${candidates.length}: "${cand.title.slice(0, 42)}"`,
+        stageMessage: `Rendering Short ${i + 1}/${candidates.length}: "${cand.title.slice(0, 40)}"`,
       });
 
       const assContent = generateWordByWordAss(
@@ -214,16 +288,61 @@ async function runSingleJob(job: JobRecord): Promise<void> {
         settings.captionFontSize
       );
 
-      await renderVerticalShort({
-        sourceVideoPath: downloaded.videoPath,
-        startSec: cand.startSec,
-        endSec: cand.endSec,
-        framingMode: settings.framingMode,
-        assContent,
-        outputVideoPath,
-        outputThumbnailPath: outputThumbPath,
-        workDir: clipWorkDir,
-      });
+      let renderedWithActiveSpeaker = false;
+      if (
+        settings.framingMode === 'clipsai_active_speaker' &&
+        clipsAiStatus.available &&
+        settings.huggingfaceToken.trim()
+      ) {
+        try {
+          updateJob(job.id, {
+            stageMessage: `ClipsAI active-speaker 9:16 tracking on Short ${i + 1}/${candidates.length}...`,
+          });
+          const rawClipPath = path.join(clipWorkDir, 'raw_clip.mp4');
+          const speakerVerticalPath = path.join(clipWorkDir, 'active_speaker_9x16.mp4');
+          await cutRawClip(downloaded.videoPath, cand.startSec, cand.endSec, rawClipPath);
+          await runClipsAiResize({
+            inputPath: rawClipPath,
+            outputPath: speakerVerticalPath,
+            huggingfaceToken: settings.huggingfaceToken,
+            pythonOverride: settings.pythonExecutable,
+          });
+          await finalizeVerticalShortWithCaptions({
+            verticalVideoPath: speakerVerticalPath,
+            assContent,
+            outputVideoPath,
+            outputThumbnailPath: outputThumbPath,
+            workDir: clipWorkDir,
+          });
+          renderedWithActiveSpeaker = true;
+          logActivity(
+            'success',
+            'clipsai',
+            `Applied ClipsAI active-speaker 9:16 framing to Short #${i + 1}`
+          );
+        } catch (resizeErr) {
+          logActivity(
+            'warn',
+            'clipsai',
+            `Active-speaker crop fallback to center_crop: ${resizeErr instanceof Error ? resizeErr.message : String(resizeErr)}`
+          );
+        }
+      }
+
+      if (!renderedWithActiveSpeaker) {
+        const fallbackMode =
+          settings.framingMode === 'blurred_bg' ? 'blurred_bg' : 'center_crop';
+        await renderVerticalShort({
+          sourceVideoPath: downloaded.videoPath,
+          startSec: cand.startSec,
+          endSec: cand.endSec,
+          framingMode: fallbackMode,
+          assContent,
+          outputVideoPath,
+          outputThumbnailPath: outputThumbPath,
+          workDir: clipWorkDir,
+        });
+      }
 
       const qualifiesAutoSchedule = autoPublish && cand.viralScore >= minScore;
       const scheduledFor = qualifiesAutoSchedule
@@ -257,7 +376,7 @@ async function runSingleJob(job: JobRecord): Promise<void> {
     updateJob(job.id, {
       status: 'completed',
       progress: 100,
-      stageMessage: `Generated ${renderedCount} vertical Short(s) ready for review`,
+      stageMessage: `Generated ${renderedCount} vertical Short(s) via ${providerUsed}`,
       clipsGenerated: renderedCount,
       errorMessage: null,
     });
@@ -268,7 +387,6 @@ async function runSingleJob(job: JobRecord): Promise<void> {
       `Completed job #${job.id}: rendered ${renderedCount} Short(s) from "${meta.title}"`
     );
 
-    // Clean up heavy source video download & temp files to save disk space
     fs.rmSync(downloadDir, { recursive: true, force: true });
     fs.rmSync(jobWorkDir, { recursive: true, force: true });
   } catch (err) {

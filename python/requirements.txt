@@ -1,0 +1,8 @@
+# ClipsAI + yt-dlp Python Engine for AutoClip
+# Recommended Python version: 3.10 (via Conda or venv)
+
+yt-dlp>=2025.1.0
+clipsai>=0.2.1
+python-magic-bin>=0.4.14; sys_platform == "win32"
+python-magic>=0.4.27; sys_platform != "win32"
+whisperx @ git+https://github.com/m-bain/whisperx.git

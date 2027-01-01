@@ -449,6 +449,110 @@ export async function selectViralClips(
   };
 }
 
+export async function enrichClipsAiSegments(
+  segments: Array<{
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    transcript: string;
+  }>,
+  meta: { title: string; channel: string; duration: number },
+  settings: AppSettings,
+  desiredClips: number
+): Promise<{ clips: ClipCandidate[]; providerUsed: string }> {
+  const usableSegments = segments
+    .filter((s) => s.endSec - s.startSec >= 10 && s.endSec - s.startSec <= 59)
+    .slice(0, 15);
+
+  if (usableSegments.length === 0) {
+    return { clips: [], providerUsed: 'clipsai-local' };
+  }
+
+  const localFallback = (): ClipCandidate[] =>
+    usableSegments.slice(0, desiredClips).map((seg, i) => {
+      const firstLine = seg.transcript.split(/[.!?]/)[0]?.trim() || meta.title;
+      const shortTitle =
+        firstLine.length > 18
+          ? `${firstLine.slice(0, 82)} #Shorts`
+          : `${meta.title.slice(0, 74)} (Clip ${i + 1}) #Shorts`;
+      return {
+        startSec: seg.startSec,
+        endSec: Math.min(seg.startSec + 58, seg.endSec),
+        title: shortTitle,
+        hook: firstLine.slice(0, 160),
+        description: `${seg.transcript.slice(0, 260)}\n\nFrom: ${meta.title}\n#shorts #clips`,
+        hashtags: ['#shorts', '#clips', '#highlights'],
+        viralScore: Math.max(70, 86 - i * 3),
+        reason: 'Segmented locally by ClipsAI TextTiling topic-boundary detector.',
+      };
+    });
+
+  const hasGroq = Boolean(settings.groqApiKey.trim());
+  const hasGemini = Boolean(settings.geminiApiKey.trim());
+
+  if (settings.clippingEngine === 'clipsai' || (!hasGroq && !hasGemini)) {
+    return { clips: localFallback(), providerUsed: 'clipsai-local' };
+  }
+
+  const segListText = usableSegments
+    .map(
+      (s, i) =>
+        `[Candidate ${i}] (${s.startSec.toFixed(1)}s - ${s.endSec.toFixed(1)}s, ${Math.round(s.durationSec)}s): ${s.transcript.slice(0, 700)}`
+    )
+    .join('\n\n');
+
+  const prompt = `You are a viral YouTube Shorts producer.
+ClipsAI already extracted these semantically complete candidate segments from "${meta.title}" by ${meta.channel}.
+Pick the best ${desiredClips} candidates, keep their exact startSec and endSec, rank their viralScore (1-100), and write click-worthy YouTube Shorts SEO titles (under 85 chars ending in #Shorts), hooks, descriptions, and 5-8 hashtags.
+
+Return ONLY valid JSON:
+{
+  "clips": [
+    {
+      "startSec": 10.0,
+      "endSec": 48.0,
+      "title": "Punchy Title #Shorts",
+      "hook": "Opening hook line",
+      "description": "2-line engaging Shorts description with hashtags",
+      "hashtags": ["#shorts", "#topic"],
+      "viralScore": 89,
+      "reason": "Why this ClipsAI segment will perform well"
+    }
+  ]
+}
+
+CANDIDATE SEGMENTS:
+${segListText}`;
+
+  const tryProviders: Array<'groq' | 'gemini'> = [];
+  if (settings.aiProvider === 'groq') {
+    if (hasGroq) tryProviders.push('groq');
+    if (hasGemini) tryProviders.push('gemini');
+  } else {
+    if (hasGemini) tryProviders.push('gemini');
+    if (hasGroq) tryProviders.push('groq');
+  }
+
+  for (const provider of tryProviders) {
+    try {
+      const raw =
+        provider === 'groq'
+          ? await callGroqChat(prompt, settings.groqApiKey.trim(), settings.groqModel)
+          : await callGeminiChat(prompt, settings.geminiApiKey.trim(), settings.geminiModel);
+      const parsed = extractJsonObject(raw);
+      const rawClips = Array.isArray(parsed.clips) ? parsed.clips : [];
+      const sanitized = sanitizeCandidates(rawClips, meta.duration, settings, desiredClips);
+      if (sanitized.length > 0) {
+        return { clips: sanitized, providerUsed: `clipsai+${provider}` };
+      }
+    } catch (err) {
+      console.warn('[AutoClip Hybrid AI] Enrichment failed:', err);
+    }
+  }
+
+  return { clips: localFallback(), providerUsed: 'clipsai-local' };
+}
+
 export async function testAiProvider(
   provider: 'groq' | 'gemini',
   apiKey: string,

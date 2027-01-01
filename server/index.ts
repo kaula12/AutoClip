@@ -28,6 +28,7 @@ import {
 } from './db.js';
 import { CLIPS_DIR, WEB_DIST_DIR, ensureDirectories } from './paths.js';
 import { testAiProvider } from './services/ai.js';
+import { getClipsAiStatus } from './services/clipsai.js';
 import { checkFfmpegStatus } from './services/ffmpeg.js';
 import { kickPipelineWorker } from './services/pipeline.js';
 import {
@@ -62,19 +63,25 @@ app.use('/media', express.static(CLIPS_DIR));
 
 // --- Health & System Status ---
 app.get('/api/status', async (_req, res) => {
-  const [ffmpeg, ytdlp] = await Promise.all([
+  const settings = getSettings();
+  const [ffmpeg, ytdlp, clipsai] = await Promise.all([
     checkFfmpegStatus(),
     getYtdlpStatus(),
+    getClipsAiStatus(settings.pythonExecutable),
   ]);
-  const settings = getSettings();
   const ytAccount = getYouTubeAccount();
 
   res.json({
     ffmpeg,
     ytdlp,
+    clipsai,
     stats: getDashboardStats(),
     scheduler: getSchedulerStatus(),
-    aiConfigured: Boolean(settings.groqApiKey.trim() || settings.geminiApiKey.trim()),
+    aiConfigured: Boolean(
+      settings.groqApiKey.trim() ||
+        settings.geminiApiKey.trim() ||
+        clipsai.available
+    ),
     youtubeConnected: Boolean(ytAccount),
     youtubeAccount: ytAccount
       ? {

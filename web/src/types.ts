@@ -1,11 +1,16 @@
 export type TabId = 'studio' | 'clips' | 'channels' | 'scheduler' | 'settings';
 
 export type AIProvider = 'groq' | 'gemini' | 'auto';
-export type FramingMode = 'center_crop' | 'blurred_bg';
+export type ClippingEngine = 'hybrid' | 'clipsai' | 'cloud_ai';
+export type FramingMode = 'center_crop' | 'blurred_bg' | 'clipsai_active_speaker';
 export type CaptionPreset = 'hormozi' | 'neon_mint' | 'clean_white' | 'off';
 export type PrivacyStatus = 'private' | 'unlisted' | 'public';
 
 export interface AppSettings {
+  clippingEngine: ClippingEngine;
+  clipsaiWhisperModel: string;
+  huggingfaceToken: string;
+  pythonExecutable: string;
   aiProvider: AIProvider;
   groqApiKey: string;
   geminiApiKey: string;
@@ -32,6 +37,19 @@ export interface AppSettings {
 export interface SystemStatus {
   ffmpeg: { available: boolean; version: string | null };
   ytdlp: { available: boolean; path: string | null; version: string | null };
+  clipsai: {
+    available: boolean;
+    pythonExecutable: string | null;
+    pythonVersion: string | null;
+    clipsaiAvailable: boolean;
+    clipsaiVersion: string | null;
+    whisperxAvailable: boolean;
+    ytdlpAvailable: boolean;
+    ytdlpVersion: string | null;
+    cudaAvailable: boolean;
+    deviceName: string;
+    errors: string[];
+  };
   stats: {
     totalClips: number;
     readyClips: number;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BIN_DIR } from '../paths.js';
 import type { WordTimestamp } from '../types.js';
+import { resolvePythonYtdlpExecutable } from './clipsai.js';
 
 const IS_WIN = process.platform === 'win32';
 const LOCAL_YTDLP_PATH = path.join(BIN_DIR, IS_WIN ? 'yt-dlp.exe' : 'yt-dlp');
@@ -67,6 +68,14 @@ export async function getYtdlpStatus(): Promise<{
   path: string | null;
   version: string | null;
 }> {
+  const pyYtdlp = resolvePythonYtdlpExecutable();
+  if (pyYtdlp) {
+    const version = await testBinary(pyYtdlp);
+    if (version) {
+      resolvedBinary = pyYtdlp;
+      return { available: true, path: pyYtdlp, version };
+    }
+  }
   if (fs.existsSync(LOCAL_YTDLP_PATH)) {
     const version = await testBinary(LOCAL_YTDLP_PATH);
     if (version) {

@@ -6,8 +6,11 @@ Turn any long-form YouTube video or monitored YouTube channel into **9:16 vertic
 
 ## Features
 
-- **YouTube URL & Channel Auto-Monitoring**: Paste any YouTube video URL, or add YouTube channels (`@handle` / `/channel/...`) to automatically detect new uploads via free YouTube RSS feeds.
-- **100% Free AI Viral Moment Detection**: Supports **Groq Free Tier** (`whisper-large-v3-turbo` word-level transcription + `llama-3.3-70b-versatile`) and **Google Gemini Free Tier** (`gemini-2.5-flash`), plus YouTube `json3` word-timed captions and a local fallback.
+- **Dual Clipping Engine (ClipsAI + Free Cloud AI)**:
+  - **ClipsAI Local Engine** (`https://github.com/ClipsAI/clipsai`): Uses WhisperX transcription + TextTiling semantic clip segmentation + **Active-Speaker 9:16 Face Tracking** (`Pyannote + PySceneDetect + MediaPipe/MTCNN`).
+  - **Free Cloud AI** (Groq Free Tier `whisper-large-v3-turbo` + `llama-3.3-70b-versatile`, and Google Gemini Free Tier `gemini-2.5-flash`).
+  - **Hybrid Mode (Recommended)**: Combines ClipsAI's topic-coherent clip boundaries and active-speaker framing with Groq/Gemini viral hook ranking and Shorts SEO titles/hashtags!
+- **Official `yt-dlp` Downloader & Free Channel Monitor** (`https://github.com/yt-dlp/yt-dlp`): Paste any YouTube URL or monitor channels via free RSS feeds; uses the Python `yt-dlp` package or standalone `yt-dlp` binary.
 - **9:16 Vertical Rendering + Word-by-Word Burned Captions**: FFmpeg renders crisp `1080x1920` H.264 Shorts (`Center Crop` or `Blurred Ambient Background`) with animated karaoke-style `.ass` captions (**Hormozi Pop**, **Neon Mint**, **Clean Bold**, or **Off**).
 - **Creator Studio Web Dashboard**: Preview rendered 9:16 Shorts right in your browser, edit SEO titles/descriptions/hashtags, approve & publish with 1 click, or enable **Full Auto-Post**.
 - **Official Free YouTube Shorts Auto-Uploader**: Built-in OAuth 2.0 connection using the free YouTube Data API v3 (10,000 free quota units/day ≈ 6 Shorts/day), with daily quota protection and scheduled posting cadence.
@@ -29,7 +32,13 @@ Turn any long-form YouTube video or monitored YouTube channel into **9:16 vertic
 git clone https://github.com/kaula12/AutoClip.git
 cd AutoClip
 npm install
+
+# Install ClipsAI + yt-dlp into isolated .\python\.venv (Windows PowerShell):
+powershell -ExecutionPolicy Bypass -File .\python\setup_clipsai.ps1
+
+# Or install standalone yt-dlp only (no Python needed, uses Groq/Gemini free APIs):
 npm run setup:ytdlp
+
 npm run dev
 ```
 
@@ -69,6 +78,10 @@ Then open **http://localhost:3001**.
 
 ```text
 AutoClip/
+├── python/
+│   ├── clipsai_worker.py        # ClipsAI (WhisperX + ClipFinder + Active-Speaker Resize) CLI worker
+│   ├── requirements.txt         # ClipsAI, WhisperX, yt-dlp, python-magic dependencies
+│   └── setup_clipsai.ps1        # One-click isolated Python 3.10 environment installer
 ├── server/
 │   ├── index.ts                 # Express API + static media & production UI server
 │   ├── db.ts                    # Native node:sqlite schema & data access

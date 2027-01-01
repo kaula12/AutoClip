@@ -15,6 +15,7 @@ import type {
   AIProvider,
   AppSettings,
   CaptionPreset,
+  ClippingEngine,
   FramingMode,
   SystemStatus,
 } from '../types';
@@ -155,22 +156,71 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </button>
       </div>
 
-      {/* Section 1: Free AI APIs */}
+      {/* Section 1: Clipping Engine (ClipsAI + Free Cloud AI) */}
       <section className="p-6 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-5">
-        <div className="flex items-center gap-2.5">
-          <Sparkles className="w-5 h-5 text-rose-400" />
-          <div>
-            <h2 className="text-base font-semibold text-white">Free AI Viral Moment Engine</h2>
-            <p className="text-xs text-zinc-400">
-              Use Groq (free Whisper word timestamps + Llama 3.3) and/or Google Gemini (free tier). Adding Groq gives ultra-accurate word-by-word captions on every video.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="w-5 h-5 text-rose-400" />
+            <div>
+              <h2 className="text-base font-semibold text-white">Clipping Engine (ClipsAI + Free Cloud AI)</h2>
+              <p className="text-xs text-zinc-400">
+                Combine local open-source ClipsAI (WhisperX + TextTiling + Active-Speaker Face Tracking) with free Groq or Gemini viral SEO scoring.
+              </p>
+            </div>
           </div>
+          {status?.clipsai && (
+            <span
+              className={`text-xs px-3 py-1 rounded-full border font-medium ${
+                status.clipsai.available
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+              }`}
+            >
+              {status.clipsai.available
+                ? `ClipsAI Ready (Py ${status.clipsai.pythonVersion} • ${status.clipsai.cudaAvailable ? 'CUDA' : 'CPU'})`
+                : 'ClipsAI Python Worker Not Detected'}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-              Preferred AI Provider
+              Clipping Engine Mode
+            </label>
+            <select
+              value={form.clippingEngine}
+              onChange={(e) =>
+                setForm({ ...form, clippingEngine: e.target.value as ClippingEngine })
+              }
+              className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+            >
+              <option value="hybrid">Hybrid (ClipsAI Clips + Groq/Gemini Viral SEO)</option>
+              <option value="clipsai">ClipsAI Local Only (100% Offline WhisperX)</option>
+              <option value="cloud_ai">Cloud Free AI Only (Fastest on CPU)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+              ClipsAI WhisperX Model
+            </label>
+            <select
+              value={form.clipsaiWhisperModel}
+              onChange={(e) =>
+                setForm({ ...form, clipsaiWhisperModel: e.target.value })
+              }
+              className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+            >
+              <option value="tiny">tiny (Fastest CPU)</option>
+              <option value="base">base (Balanced CPU)</option>
+              <option value="small">small (Higher Accuracy)</option>
+              <option value="medium">medium (Heavy CPU / GPU)</option>
+              <option value="large-v2">large-v2 (Best, GPU recommended)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+              Preferred Cloud AI Provider
             </label>
             <select
               value={form.aiProvider}
@@ -184,6 +234,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <option value="gemini">Google Gemini (2.5 Flash)</option>
             </select>
           </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">
               Groq Model
@@ -325,6 +378,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
             >
               <option value="center_crop">Full-Screen 9:16 Crop</option>
+              <option value="clipsai_active_speaker">ClipsAI Active-Speaker Face Tracking</option>
               <option value="blurred_bg">16:9 + Blurred Ambient BG</option>
             </select>
           </div>
@@ -392,6 +446,36 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
             />
           </div>
+        </div>
+
+        {/* Hugging Face Token for ClipsAI Active-Speaker Resize */}
+        <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
+              Free Hugging Face Token (Required for ClipsAI Active-Speaker Face Tracking)
+            </span>
+            <a
+              href="https://huggingface.co/settings/tokens"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[11px] text-rose-400 hover:underline inline-flex items-center gap-1"
+            >
+              Get free HF token <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <input
+            type="password"
+            placeholder="hf_..."
+            value={form.huggingfaceToken}
+            onChange={(e) =>
+              setForm({ ...form, huggingfaceToken: e.target.value })
+            }
+            className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-white font-mono"
+          />
+          <p className="text-[11px] text-zinc-500">
+            Accept the free Pyannote model terms on Hugging Face (`pyannote/speaker-diarization-3.1` &amp; `pyannote/segmentation-3.0`) to unlock automatic active-speaker camera tracking.
+          </p>
         </div>
       </section>
 
