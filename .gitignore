@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+dist/
+
+# Environment & Secrets
+.env
+.env.local
+
+# Local runtime data, database, downloads, rendered clips & auto-downloaded binaries
+data/
+bin/
+*.db
+*.sqlite
+*.mp4
+*.mkv
+*.webm
+*.mp3
+*.wav
+*.ass
+*.srt
+*.json3
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
